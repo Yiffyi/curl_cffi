@@ -120,6 +120,11 @@ def request(
         content_callback: a callback function to receive response body.
             ``def callback(chunk: bytes) -> None:``
         impersonate: which browser version or fingerprint to impersonate.
+        no_sni: omit SNI from new origin TLS connections. Requires a native
+            impersonate target with an explicit TLS extension order for each allowed
+            transport (TCP and/or QUIC). On a session request, ``None`` inherits the
+            session default and ``False`` overrides it. Raw ``curl_options`` take
+            precedence.
         ja3: ja3 string to impersonate.
         akamai: akamai string to impersonate.
         extra_fp: extra fingerprints options, in complement to ja3 and akamai strings.

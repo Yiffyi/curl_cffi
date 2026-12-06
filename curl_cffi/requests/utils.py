@@ -19,6 +19,7 @@ from ..const import CurlFollow, CurlHttpVersion, CurlOpt, CurlSslVersion
 from ..curl import CURL_WRITEFUNC_ERROR, CurlMime
 from ..utils import CurlCffiWarning, HttpVersionLiteral
 from ..fingerprints import Fingerprint, FingerprintManager, NATIVE_IMPERSONATE_TARGETS
+from ._native_tls_orders import NATIVE_TLS_EXTENSION_ORDERS
 from .cookies import Cookies
 from .exceptions import ImpersonateError, InvalidURL
 from .headers import Headers
@@ -408,6 +409,30 @@ def _is_native_impersonate_target(target: str) -> bool:
     return normalized in NATIVE_TARGET_NAMES
 
 
+def _set_no_sni(curl: Curl, target: str, http_version: CurlHttpVersion | None) -> None:
+    tcp, quic = NATIVE_TLS_EXTENSION_ORDERS.get(target, (None, None))
+    orders = []
+    # V3 allows TCP fallback; NONE can select HTTP/3 via Alt-Svc. The pinned
+    # native presets use HTTP/2 unless explicitly overridden.
+    if http_version in (
+        CurlHttpVersion.NONE,
+        CurlHttpVersion.V3,
+        CurlHttpVersion.V3ONLY,
+    ):
+        if quic is None:
+            raise ImpersonateError(f"no_sni: {target} has no HTTP/3 (QUIC) TLS order")
+        orders.append((CurlOpt.HTTP3_TLS_EXTENSION_ORDER, quic))
+    if http_version != CurlHttpVersion.V3ONLY:
+        if tcp is None:
+            raise ImpersonateError(f"no_sni: {target} has no TCP TLS order")
+        orders.append((CurlOpt.TLS_EXTENSION_ORDER, tcp))
+
+    # curl-impersonate includes the orders in its connection and TLS session
+    # reuse keys, and still shuffles the allowlist when permutation is enabled.
+    for option, order in orders:
+        curl.setopt(option, "-".join(ext for ext in order.split("-") if ext != "0"))
+
+
 def _strip_padding_extension(extension_order: str) -> str:
     return "-".join(part for part in extension_order.split("-") if part != "21")
 
@@ -618,6 +643,7 @@ def set_curl_options(
     accept_encoding: Optional[str] = "gzip, deflate, br, zstd",
     content_callback: Optional[Callable[..., object]] = None,
     impersonate: Optional[Union[BrowserTypeLiteral, str, Fingerprint]] = None,
+    no_sni: bool = False,
     ja3: Optional[str] = None,
     akamai: Optional[str] = None,
     perk: Optional[str] = None,
@@ -948,26 +974,22 @@ def set_curl_options(
         c.setopt(CurlOpt.HTTP_VERSION, http_version)
 
     # impersonate
-    if impersonate:
-        if isinstance(impersonate, Fingerprint):
-            _apply_fingerprint(c, impersonate, existing_header_names, default_headers)
-        else:
-            if _is_native_impersonate_target(impersonate):
-                normalized = resolve_latest_browser_type(impersonate)
-                ret = c.impersonate(normalized, default_headers=default_headers)  # type: ignore
-                if ret != 0:
-                    raise ImpersonateError(
-                        f"Impersonating {normalized} is not supported"
-                    )
-            else:
-                fingerprint = _load_named_fingerprint(impersonate)
-                if fingerprint is None:
-                    raise ImpersonateError(
-                        f"Impersonating {impersonate} is not supported"
-                    )
-                _apply_fingerprint(
-                    c, fingerprint, existing_header_names, default_headers
-                )
+    native_target = None
+    if isinstance(impersonate, str) and _is_native_impersonate_target(impersonate):
+        native_target = resolve_latest_browser_type(impersonate)
+    if no_sni and native_target is None:
+        raise ImpersonateError("no_sni requires a native impersonate target")
+    if isinstance(impersonate, Fingerprint):
+        _apply_fingerprint(c, impersonate, existing_header_names, default_headers)
+    elif native_target is not None:
+        ret = c.impersonate(native_target, default_headers=default_headers)
+        if ret != 0:
+            raise ImpersonateError(f"Impersonating {native_target} is not supported")
+    elif impersonate:
+        fingerprint = _load_named_fingerprint(impersonate)
+        if fingerprint is None:
+            raise ImpersonateError(f"Impersonating {impersonate} is not supported")
+        _apply_fingerprint(c, fingerprint, existing_header_names, default_headers)
 
     # ja3 string
     if ja3:
@@ -1116,6 +1138,10 @@ def set_curl_options(
     # max_recv_speed
     # do not check, since 0 is a valid value to disable it
     c.setopt(CurlOpt.MAX_RECV_SPEED_LARGE, max_recv_speed)
+
+    if no_sni and native_target is not None:
+        version = (curl_options or {}).get(CurlOpt.HTTP_VERSION, http_version or None)
+        _set_no_sni(c, native_target, version)
 
     # set extra options, after all others, because it will alter some options
     if curl_options:

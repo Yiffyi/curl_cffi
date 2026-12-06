@@ -3,5 +3,6 @@ recursive-include tests *
 include ffi/*
 include include/curl/*
 include scripts/build.py
+include scripts/generate_native_tls_orders.py
 include Makefile
 include libs.json

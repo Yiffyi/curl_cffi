@@ -118,6 +118,7 @@ if TYPE_CHECKING:
         on_attempt: Optional[AttemptCallback]
         on_complete: Optional[CompleteCallback]
         impersonate: Optional[Union[BrowserTypeLiteral, str, Fingerprint]]
+        no_sni: bool
         ja3: Optional[str]
         akamai: Optional[str]
         perk: Optional[str]
@@ -157,6 +158,7 @@ if TYPE_CHECKING:
         accept_encoding: Optional[str]
         content_callback: Optional[Callable]
         impersonate: Optional[Union[BrowserTypeLiteral, str, Fingerprint]]
+        no_sni: bool | None
         ja3: Optional[str]
         akamai: Optional[str]
         perk: Optional[str]
@@ -230,6 +232,7 @@ class BaseSession(Generic[R]):
         on_attempt: Optional[AttemptCallback] = None,
         on_complete: Optional[CompleteCallback] = None,
         impersonate: Optional[Union[BrowserTypeLiteral, str, Fingerprint]] = None,
+        no_sni: bool = False,
         ja3: Optional[str] = None,
         akamai: Optional[str] = None,
         perk: Optional[str] = None,
@@ -263,6 +266,7 @@ class BaseSession(Generic[R]):
         self.on_attempt = on_attempt
         self.on_complete = on_complete
         self.impersonate = impersonate
+        self.no_sni = no_sni
         self.ja3 = ja3
         self.akamai = akamai
         self.perk = perk
@@ -918,6 +922,7 @@ class Session(BaseSession[R]):
         _connect_timeout: Optional[float] = None,
         _attempt_context: Optional[dict] = None,
         idle_timeout: Optional[float] = None,
+        no_sni: bool = False,
     ) -> R:
         # clone a new curl instance for streaming response
         if stream:
@@ -998,6 +1003,7 @@ class Session(BaseSession[R]):
                 curl_options=self.curl_options,
                 queue_class=queue.Queue,
                 event_class=threading.Event,
+                no_sni=no_sni,
             )
 
             if _attempt_context is not None:
@@ -1169,6 +1175,7 @@ class Session(BaseSession[R]):
         on_attempt: Optional[AttemptCallback] = None,
         on_complete: Optional[CompleteCallback] = None,
         context: Any = None,
+        no_sni: bool | None = None,
     ) -> R:
         """Send the request, see ``requests.request`` for details on parameters."""
 
@@ -1246,6 +1253,7 @@ class Session(BaseSession[R]):
                         _connect_timeout=strategy.connect_timeout,
                         _attempt_context=attempt_context,
                         idle_timeout=idle_timeout,
+                        no_sni=self.no_sni if no_sni is None else no_sni,
                     )
                 except BaseException as error:
                     controller.request = attempt_context.get("request")
@@ -1843,6 +1851,7 @@ class AsyncSession(BaseSession[R]):
         _connect_timeout: Optional[float] = None,
         _attempt_context: Optional[dict] = None,
         idle_timeout: Optional[float] = None,
+        no_sni: bool = False,
     ) -> R:
         curl = await self.pop_curl()
         if _attempt_context is not None:
@@ -1913,6 +1922,7 @@ class AsyncSession(BaseSession[R]):
                 curl_options=self.curl_options,
                 queue_class=asyncio.Queue,
                 event_class=asyncio.Event,
+                no_sni=no_sni,
             )
             if _attempt_context is not None:
                 _attempt_context["request"] = req
@@ -2081,6 +2091,7 @@ class AsyncSession(BaseSession[R]):
         on_attempt: Optional[AttemptCallback] = None,
         on_complete: Optional[CompleteCallback] = None,
         context: Any = None,
+        no_sni: bool | None = None,
     ) -> R:
         """Send the request, see ``curl_cffi.requests.request`` for details on args."""
 
@@ -2158,6 +2169,7 @@ class AsyncSession(BaseSession[R]):
                         _connect_timeout=strategy.connect_timeout,
                         _attempt_context=attempt_context,
                         idle_timeout=idle_timeout,
+                        no_sni=self.no_sni if no_sni is None else no_sni,
                     )
                     try:
                         limit = controller.timeout(
